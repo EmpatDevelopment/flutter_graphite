@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/widgets.dart';
@@ -130,49 +131,87 @@ class _GraphiteCanvasState extends State<GraphiteCanvas> {
     streamSubscription = touchController.stream.listen(callBack);
   }
 
-  double _getWidthOfCanvas() {
-    return getWidthOfCanvas(
-        widget.matrix, widget.defaultCellSize.width, widget.cellPadding);
+  // Column widths, row heights and their running offsets, computed once per
+  // build by [_computeLayout]. A node's position is the sum of the widths of
+  // the columns to its left and of the heights of the rows above it; reading
+  // the sums from these tables keeps the layout linear in the number of cells
+  // instead of rescanning the matrix for every node and every edge end.
+  List<double> _columnWidths = const [];
+  List<double> _rowHeights = const [];
+  List<double> _columnOffsets = const [0];
+  List<double> _rowOffsets = const [0];
+
+  /// Fills the layout tables from [GraphiteCanvas.matrix]. The values, and the
+  /// order in which they are added up, are those of [getWidestWidthInAColumn],
+  /// [getHighestHeightInARow], [getWidthOfCanvas] and [getHeightOfCanvas].
+  void _computeLayout() {
+    final matrix = widget.matrix;
+    final width = matrix.width();
+    final height = matrix.height();
+    final defaultWidth = widget.defaultCellSize.width;
+    final defaultHeight = widget.defaultCellSize.height;
+    final padding = widget.cellPadding;
+
+    final columnWidths = List<double>.filled(width, 0);
+    final rowHeights = List<double>.filled(height, 0);
+    for (var y = 0; y < height; y++) {
+      final row = matrix.s[y];
+      double rowHeight = 0;
+      for (var x = 0; x < row.length; x++) {
+        final cell = row[x];
+        double cellWidth = defaultWidth;
+        double cellHeight = defaultHeight;
+        if (cell != null) {
+          // As in the helpers in utils.dart, the last node of a cell decides.
+          cellWidth = 0;
+          cellHeight = 0;
+          for (final node in cell.all) {
+            cellWidth = node.size == null ? defaultWidth : node.size!.width;
+            cellHeight = node.size == null ? defaultHeight : node.size!.height;
+          }
+        }
+        rowHeight = max(rowHeight, cellHeight);
+        if (x < width) columnWidths[x] = max(columnWidths[x], cellWidth);
+      }
+      rowHeights[y] = rowHeight;
+    }
+
+    final columnOffsets = List<double>.filled(width + 1, 0);
+    double distance = 0;
+    for (var x = 0; x < width; x++) {
+      columnOffsets[x] = distance;
+      distance += (columnWidths[x] + padding.left + padding.right);
+    }
+    columnOffsets[width] = distance;
+
+    final rowOffsets = List<double>.filled(height + 1, 0);
+    distance = 0;
+    for (var y = 0; y < height; y++) {
+      rowOffsets[y] = distance;
+      distance += (rowHeights[y] + padding.top + padding.bottom);
+    }
+    rowOffsets[height] = distance;
+
+    _columnWidths = columnWidths;
+    _rowHeights = rowHeights;
+    _columnOffsets = columnOffsets;
+    _rowOffsets = rowOffsets;
   }
 
-  double _getHeightOfCanvas() {
-    return getHeightOfCanvas(
-        widget.matrix, widget.defaultCellSize.height, widget.cellPadding);
-  }
+  double _getWidthOfCanvas() => _columnOffsets.last;
 
-  double _getHighestHeightInARow(int y) {
-    return getHighestHeightInARow(
-        widget.matrix, widget.defaultCellSize.height, y);
-  }
+  double _getHeightOfCanvas() => _rowOffsets.last;
 
-  double _getWidestWidthInAColumn(int x) {
-    return getWidestWidthInAColumn(
-        widget.matrix, widget.defaultCellSize.width, x);
-  }
+  double _getHighestHeightInARow(int y) => _rowHeights[y];
+
+  double _getWidestWidthInAColumn(int x) => _columnWidths[x];
 
   // exclusive
-  double _getWidthToPoint(int x, int y, EdgeInsets padding) {
-    double distance = 0;
-    int from = 0;
-    while (from != x) {
-      double w = _getWidestWidthInAColumn(from);
-      distance += (w + padding.left + padding.right);
-      from++;
-    }
-    return distance;
-  }
+  double _getWidthToPoint(int x, int y, EdgeInsets padding) =>
+      _columnOffsets[x];
 
   // exclusive
-  double _getHeightToPoint(int x, int y, EdgeInsets padding) {
-    double distance = 0;
-    int from = 0;
-    while (from != y) {
-      double h = _getHighestHeightInARow(from);
-      distance += (h + padding.top + padding.bottom);
-      from++;
-    }
-    return distance;
-  }
+  double _getHeightToPoint(int x, int y, EdgeInsets padding) => _rowOffsets[y];
 
   Widget _buildCell(MatrixNode node) {
     final w = _getWidestWidthInAColumn(node.x);
@@ -552,6 +591,7 @@ class _GraphiteCanvasState extends State<GraphiteCanvas> {
 
   @override
   Widget build(BuildContext context) {
+    _computeLayout();
     final size = Size(_getWidthOfCanvas(), _getHeightOfCanvas());
     return TouchDetectionController(touchController, addStreamListener,
         child: _buildStack(context, size));
