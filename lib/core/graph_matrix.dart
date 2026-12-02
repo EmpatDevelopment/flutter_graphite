@@ -51,12 +51,8 @@ class GraphMatrix extends GraphBasic {
       return 0;
     }
     incomes.sort((keyA, keyB) {
-      List<int>? coordsA = mtx.find((NodeOutput itm) {
-        return itm.id == keyA;
-      });
-      List<int>? coordsB = mtx.find((NodeOutput itm) {
-        return itm.id == keyB;
-      });
+      List<int>? coordsA = mtx.findById(keyA);
+      List<int>? coordsB = mtx.findById(keyB);
       if (coordsA?.length != 2)
         throw "cannot find coordinates for passed income: $keyA";
       if (coordsB?.length != 2)
@@ -66,9 +62,7 @@ class GraphMatrix extends GraphBasic {
     });
     int centerIndex = (incomes.length.toDouble() / 2).ceil() - 1;
     String centerKey = incomes[centerIndex];
-    List<int>? coords = mtx.find((NodeOutput itm) {
-      return itm.id == centerKey;
-    });
+    List<int>? coords = mtx.findById(centerKey);
     if (coords?.length != 2)
       throw "cannot find coordinates for passed center income: $centerKey";
     return coords![1];
@@ -80,9 +74,7 @@ class GraphMatrix extends GraphBasic {
       return 0;
     }
     return incomes.map((String id) {
-      List<int>? coords = mtx.find((NodeOutput itm) {
-        return itm.id == id;
-      });
+      List<int>? coords = mtx.findById(id);
       if (coords?.length != 2)
         throw "cannot find coordinates for passed income: $id";
       return coords![1];
@@ -126,9 +118,7 @@ class GraphMatrix extends GraphBasic {
         return LoopNode(
             id: incomeId, node: item, x: state.x, y: state.y, isSelfLoop: true);
       }
-      List<int>? coords = mtx.find((NodeOutput n) {
-        return n.id == incomeId;
-      });
+      List<int>? coords = mtx.findById(incomeId);
       if (coords?.length != 2)
         throw "loop target $incomeId not found on matrix";
       MatrixCell? cell = mtx.getByCoords(coords![0], coords[1]);
@@ -322,9 +312,7 @@ class GraphMatrix extends GraphBasic {
         ? this.getCenterYAmongIncomes(item, mtx)
         : this.getLowestYAmongIncomes(item, mtx);
     incomes.forEach((String incomeId) {
-      final found = mtx.findNode((NodeOutput n) {
-        return n.id == incomeId;
-      });
+      final found = mtx.findNodeById(incomeId);
       if (found == null) throw "income $incomeId was not found";
       final y = found.coords[1], income = found.item;
       if (directY == y) {
@@ -367,9 +355,7 @@ class GraphMatrix extends GraphBasic {
 
   void markIncomesAsPassed(Matrix mtx, NodeOutput item) {
     item.renderIncomes.forEach((String incomeId) {
-      var found = mtx.findNode((NodeOutput n) {
-        return n.id == incomeId;
-      });
+      var found = mtx.findNodeById(incomeId);
       if (found == null) throw "income $incomeId not found on matrix";
       var coords = found.coords, income = found.item;
       income.childrenOnMatrix =

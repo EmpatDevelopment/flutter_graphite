@@ -16,12 +16,71 @@ String fillWithSpaces(String str, int l) {
   return str;
 }
 
+/// A row of [Matrix.s] as the id index sees it: inserting a row before it
+/// moves it down, and every node indexed in it moves with it.
+class _IndexedRow {
+  _IndexedRow(this.y);
+  int y;
+}
+
+class _IndexedPosition {
+  _IndexedPosition(this.row, this.x);
+  final _IndexedRow row;
+  int x;
+}
+
 class Matrix {
   Matrix()
       : this.s = [],
         this.orientation = MatrixOrientation.Horizontal;
 
+  // Lookup structures kept in step with [s] by every method that places or
+  // shifts a cell, so that finding a node by id and checking a column for a
+  // node below a row do not scan the whole matrix. Code that edits [s]
+  // directly bypasses them: [findById] and [findNodeById] then fall back to
+  // the scan, and [hasVerticalCollision] reads [s] itself once a direct edit
+  // has been detected through a row count that no longer matches.
+  final List<_IndexedRow> _rows = [];
+  final Map<String, _IndexedPosition> _positions = {};
+  final List<int> _lowestOccupiedRow = [];
+
+  void _index(NodeOutput item, int x, int y) {
+    _positions[item.id] = _IndexedPosition(_rows[y], x);
+    if (_lowestOccupiedRow[x] < y) _lowestOccupiedRow[x] = y;
+  }
+
+  bool get _indexInStep =>
+      _rows.length == s.length && _lowestOccupiedRow.length == width();
+
+  /// The coordinates of the node [id], as [find] with an id test returns them.
+  List<int>? findById(String id) {
+    final p = _positions[id];
+    if (p != null) {
+      final x = p.x, y = p.row.y;
+      if (y < s.length && x < s[y].length && s[y][x]?.getById(id) != null) {
+        return [x, y];
+      }
+    }
+    return find((NodeOutput n) => n.id == id);
+  }
+
+  /// The node [id] and its coordinates, as [findNode] with an id test returns
+  /// them.
+  FindNodeResult? findNodeById(String id) {
+    final p = _positions[id];
+    if (p != null) {
+      final x = p.x, y = p.row.y;
+      final item = y < s.length && x < s[y].length ? s[y][x]?.getById(id) : null;
+      if (item != null) return FindNodeResult(coords: [x, y], item: item);
+    }
+    return findNode((NodeOutput n) => n.id == id);
+  }
+
+  /// Every method that changes the shape of [s] keeps all rows the same
+  /// length, so the first row's length is the width.
   int width() {
+    if (this.s.isEmpty) return 0;
+    if (_rows.length == s.length) return this.s.first.length;
     return this.s.fold(0, (w, row) => row.length > w ? row.length : w);
   }
 
@@ -79,6 +138,7 @@ class Matrix {
     if (x >= this.width()) {
       return false;
     }
+    if (_indexInStep) return _lowestOccupiedRow[x] >= y;
     return this.s.asMap().entries.any((data) {
       var index = data.key;
       var row = data.value;
@@ -101,7 +161,12 @@ class Matrix {
 
   void extendHeight(int toValue) {
     while (this.height() < toValue) {
-      this.s.add(List.filled(this.width(), null, growable: true));
+      final width = this.width();
+      this.s.add(List.filled(width, null, growable: true));
+      _rows.add(_IndexedRow(_rows.length));
+      while (_lowestOccupiedRow.length < width) {
+        _lowestOccupiedRow.add(-1);
+      }
     }
   }
 
@@ -111,17 +176,31 @@ class Matrix {
         this.s[i].add(null);
       }
     }
+    while (_lowestOccupiedRow.length < toValue) {
+      _lowestOccupiedRow.add(-1);
+    }
   }
 
   void insertRowBefore(int y) {
     List<MatrixCell?> row = List.filled(this.width(), null, growable: true);
     this.s.insert(y, row);
+    _rows.insert(y, _IndexedRow(y));
+    for (var i = y + 1; i < _rows.length; i++) {
+      _rows[i].y = i;
+    }
+    for (var x = 0; x < _lowestOccupiedRow.length; x++) {
+      if (_lowestOccupiedRow[x] >= y) _lowestOccupiedRow[x]++;
+    }
   }
 
   void insertColumnBefore(int x) {
     this.s.forEach((row) {
       row.insert(x, null);
     });
+    for (final p in _positions.values) {
+      if (p.x >= x) p.x++;
+    }
+    if (x <= _lowestOccupiedRow.length) _lowestOccupiedRow.insert(x, -1);
   }
 
   List<int>? find(bool Function(NodeOutput) f) {
@@ -184,12 +263,14 @@ class Matrix {
           : (item.anchorMargin! == AnchorMargin.end
               ? MatrixCell(end: item)
               : MatrixCell(start: item));
+      _index(item, x, y);
       return;
     }
     if (!current.isFull &&
         current.margin != null &&
         current.margin != item.anchorMargin) {
       current.add(item);
+      _index(item, x, y);
     }
   }
 
@@ -200,7 +281,25 @@ class Matrix {
     if (this.width() <= x) {
       this.extendWidth(x + 1);
     }
+    final previous = this.s[y][x];
     this.s[y][x] = item;
+    if (previous != null) {
+      for (final n in previous.all) {
+        final p = _positions[n.id];
+        if (p != null && p.x == x && p.row.y == y) _positions.remove(n.id);
+      }
+    }
+    if (item != null) {
+      for (final n in item.all) {
+        _index(n, x, y);
+      }
+    } else if (_lowestOccupiedRow[x] == y) {
+      var lowest = -1;
+      for (var row = 0; row < this.s.length; row++) {
+        if (x < this.s[row].length && this.s[row][x] != null) lowest = row;
+      }
+      _lowestOccupiedRow[x] = lowest;
+    }
   }
 
   bool isAllChildrenOnMatrix(MatrixCell cell) {
